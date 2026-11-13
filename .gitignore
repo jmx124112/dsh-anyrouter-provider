@@ -1,0 +1,7 @@
+node_modules/
+*.bak*
+.env
+.env.*
+.credentials*
+last-failed-request.json
+*.log

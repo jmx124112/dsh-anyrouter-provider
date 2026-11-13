@@ -1,0 +1,93 @@
+# dsh-anyrouter-provider 的 bundle 层。
+#
+# 只挂一行插件；provider 的端点、模型清单、重试策略都写在这个 insert 的
+# config 里，改完由 patchReload: live 热载。
+#
+# 注意 name 必须是 profile node_modules 里的完整包名（见 commandcode 插件的
+# 同类注释）：loader 按真实包名 import，裸名解析不到会 ERR_MODULE_NOT_FOUND。
+
+- insert:
+    - id: llm-anyrouter
+      name: "dsh-anyrouter-provider"
+      config:
+        apiKeyEnv: ANY_API_KEY
+        baseURL: https://anyrouter.top/v1
+        models:
+          # /v1/responses 这条线：目前只有这两个 gpt 模型有路由，18 个里其余全是 404。
+          - id: gpt-6.1-sol
+            name: gpt-6.1-sol
+            contextWindow: 1000000
+            protocol: responses
+          - id: gpt-6-astra
+            name: gpt-6-astra
+            contextWindow: 1000000
+            protocol: responses
+          # /v1/messages（anthropic）这条线：13 个 claude 有路由，但当前整片 503。
+          # 上游恢复后这里直接就能选，不用再改代码。
+          - id: claude-sonnet-4-5-20250929
+            name: claude-sonnet-4-5
+            contextWindow: 1000000
+            protocol: anthropic
+          - id: claude-opus-4-7
+            name: claude-opus-4-7
+            contextWindow: 1000000
+            protocol: anthropic
+          - id: claude-opus-4-6
+            name: claude-opus-4-6
+            contextWindow: 1000000
+            protocol: anthropic
+          - id: claude-opus-4-5-20251101
+            name: claude-opus-4-5
+            contextWindow: 1000000
+            protocol: anthropic
+          - id: claude-opus-4-1-20250805
+            name: claude-opus-4-1
+            contextWindow: 1000000
+            protocol: anthropic
+          - id: claude-opus-4-20250514
+            name: claude-opus-4
+            contextWindow: 1000000
+            protocol: anthropic
+          - id: claude-opus-5-5
+            name: claude-opus-5-5
+            contextWindow: 1000000
+            protocol: anthropic
+          - id: claude-sonnet-4-20250514
+            name: claude-sonnet-4
+            contextWindow: 1000000
+            protocol: anthropic
+          - id: claude-3-7-sonnet-20250219
+            name: claude-3-7-sonnet
+            contextWindow: 1000000
+            protocol: anthropic
+          - id: claude-3-5-sonnet-20241022
+            name: claude-3-5-sonnet
+            contextWindow: 1000000
+            protocol: anthropic
+          - id: claude-haiku-4-5-20251001
+            name: claude-haiku-4-5
+            contextWindow: 1000000
+            protocol: anthropic
+          - id: claude-3-5-haiku-20241022
+            name: claude-3-5-haiku
+            contextWindow: 1000000
+            protocol: anthropic
+          - id: claude-fable-5-1-reversed
+            name: claude-fable-5-1
+            contextWindow: 1000000
+            protocol: anthropic
+        defaultContextWindow: 200000
+        requestTimeoutMs: 120000
+        # 重试次数就在这几行。中转的失败模式多是渠道满载/限流，退避要拉长，
+        # 否则几次连打只是把同一个错误延迟 20 秒再报出来。
+        # 「设置 → AnyRouter」里的表单改的也是这些字段，两边等价。
+        maxRetries: 4
+        retryableCodes:
+          - EMPTY_RESPONSE
+          - RATE_LIMIT
+          - SERVER
+          - TIMEOUT
+          - TRANSPORT
+          - INVALID_REQUEST
+        initialDelayMs: 3000
+        maxDelayMs: 60000
