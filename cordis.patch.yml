@@ -88,6 +88,6 @@
           - SERVER
           - TIMEOUT
           - TRANSPORT
-          - INVALID_REQUEST
+          - STREAM_CLOSED
         initialDelayMs: 3000
         maxDelayMs: 60000

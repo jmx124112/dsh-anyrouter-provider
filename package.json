@@ -1,6 +1,6 @@
 {
   "name": "dsh-anyrouter-provider",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "把只开放 /v1/responses 的中转（anyrouter 等）做成 dsh 的一等 provider：自持 LlmAdapter、自组请求体、自解析 SSE，不改任何第三方 dist。",
   "type": "module",
   "main": "./lib/index.js",
@@ -49,5 +49,8 @@
   "engines": {
     "node": ">=22"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "scripts": {
+    "test": "node --experimental-vm-modules --test tests/*.test.js"
+  }
 }
