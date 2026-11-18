@@ -1,0 +1,138 @@
+{
+  "source": {
+    "repository": "https://github.com/openai/codex",
+    "tag": "rust-v0.169.0",
+    "commit": "d32063f96c2dff1dc96af839b3952abb6acfeda4",
+    "file": "codex-rs/models-manager/models.json",
+    "license": "Apache-2.0"
+  },
+  "models": {
+    "gpt-6-astra": {
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra"
+      ],
+      "catalogDefault": "low"
+    },
+    "gpt-6.1-sol": {
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra"
+      ],
+      "catalogDefault": "low"
+    },
+    "gpt-6.1-terra": {
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra"
+      ],
+      "catalogDefault": "low"
+    },
+    "gpt-6-sol": {
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra"
+      ],
+      "catalogDefault": "medium"
+    },
+    "gpt-6-luna": {
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "catalogDefault": "medium"
+    },
+    "gpt-5.6-sol": {
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra"
+      ],
+      "catalogDefault": "low"
+    },
+    "gpt-5.6-terra": {
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra"
+      ],
+      "catalogDefault": "medium"
+    },
+    "gpt-5.6-luna": {
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "catalogDefault": "medium"
+    },
+    "gpt-daybreak-blue-latest": {
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra"
+      ],
+      "catalogDefault": "low"
+    },
+    "gpt-daybreak-red-latest": {
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra"
+      ],
+      "catalogDefault": "medium"
+    },
+    "gpt-5.5": {
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "catalogDefault": "medium"
+    },
+    "codex-auto-review": {
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "catalogDefault": "medium"
+    }
+  }
+}

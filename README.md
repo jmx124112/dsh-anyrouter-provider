@@ -1,6 +1,29 @@
 # dsh-anyrouter-provider
 
-把 anyrouter.top 这类**只开放 `/v1/responses`** 的中转做成 dsh 的一等 provider。设计参照 `@mars-sea/dsh-commandcode-provider`：自己实现 `LlmAdapter`、自己组装请求体、自己解析 SSE，**不依赖 dsh 内置的 pi-ai 适配器，也不改任何第三方 dist 文件**。
+把 anyrouter.top 这类分别提供 `/v1/responses` 与 `/v1/messages` 的中转做成 dsh 的一等 provider。设计参照 `@mars-sea/dsh-commandcode-provider`：自己实现 `LlmAdapter`、自己组装请求体、自己解析 SSE，**不依赖 dsh 内置的 pi-ai 适配器，也不改任何第三方 dist 文件**。
+
+## 工具调用修复（0.1.5）
+
+Responses 中转漏发 `response.output_item.done` 时，现在仍保留工具名与原始 `call_id`，并从参数完成事件或最终 response output 恢复完整参数。工具参数的 delta 也保持同一调用 ID；最终完整参数优先于已接收的片段，避免残缺 JSON 被交给执行器。
+
+Anthropic 多轮工具结果分别放回对应轮次，连续或并行结果不会被追加到此前已经发出的消息；失败结果携带 `is_error: true` 并保留可读错误说明。
+
+## Codex 编程模式（0.1.4）
+
+默认开启「Codex 模式」，在 **AnyRouter 带工具的请求**中加入公开 Codex 0.169.0 编程行为的 dsh 适配版：主动处理实施请求、持续完成任务、修改前读取文件、保留项目规则和用户改动、执行适当验证并简洁汇报。提示词来源与修改说明见 [prompts/README.md](prompts/README.md)，适配正文在 [prompts/codex-dsh.md](prompts/codex-dsh.md)，公开来源为 OpenAI Codex 的 `rust-v0.169.0`，采用 [Apache-2.0](prompts/LICENSE)。
+
+工具来自 **当前 dsh 会话**，不另建执行器：标准预设已有 `read` / `write` / `edit`、`glob` / `grep`、`bash` 等；工具调用经 Responses 的 `function_call` 或 Anthropic 的 `tool_use` 返回，dsh 执行后回传结果，模型继续下一步。PTC 预设仍使用其 `run_code` 和运行时 SDK；动态指引只引用本次提供的工具。`apply_patch`、后台任务、提问和子代理等能力取决于当前预设是否提供。
+
+使用方式：在模型选择器选择 **AnyRouter (native)** 的 GPT 模型，使用带工具的会话（例如标准预设），到「设置 → AnyRouter → 编程智能体」调整开关和默认推理强度。普通无工具调用（例如生成会话标题）沿用原有提示词。关闭 Codex 模式后，原有 dsh 工具调用仍正常工作。
+
+```yaml
+codexMode: true
+defaultReasoningEffort: auto  # auto / low / medium / high / xhigh / max / ultra
+```
+
+`auto` 不发送 `reasoning.effort`，由中转采用默认值。公开目录中能精确匹配的 Responses 模型会向 dsh 声明可选档位，因此模型选择器也可以选择推理强度；会话显式选择优先于插件默认。插件默认档位不在该模型目录中时回落为自动；未知模型和 Anthropic 不声明这套推理能力。复杂编程任务可选择 `high`，更高档位是否可用以中转实际支持为准。更改默认值不会覆盖会话已经保存的显式选择。
+
+这是公开静态提示词的适配与现有工具链整合，Codex 的运行框架、上下文管理及可选服务并未随提示词移植，不能保证体验完全相同。其他 provider、全局预设和权限策略由 dsh 原有配置管理。
 
 ## 和 dsh-anyrouter-relay 的区别
 
@@ -36,7 +59,7 @@ provider 的端点和模型清单写在 `cordis.patch.yml` 的 `config` 里；�
 
 ```yaml
 maxRetries: 4            # ← 重试次数
-retryableCodes: [EMPTY_RESPONSE, RATE_LIMIT, SERVER, TIMEOUT, TRANSPORT, INVALID_REQUEST]
+retryableCodes: [EMPTY_RESPONSE, RATE_LIMIT, SERVER, TIMEOUT, TRANSPORT, STREAM_CLOSED]
 initialDelayMs: 3000     # 指数退避起点
 maxDelayMs: 60000        # 退避上限
 ```
@@ -47,9 +70,19 @@ maxDelayMs: 60000        # 退避上限
 
 ## 浏览器端设置页
 
-`lib/client.js` 是浏览器侧 bundle（`window.__ModuleLoader__.load` 格式，不用构建工具），照 dsh 官方 `dsh-client-ui-settings-agent-loop` 的写法注册到 `settings.section` 槽位，「设置」左侧因此多出 **AnyRouter** 一项。
+`lib/client.js` 是浏览器侧 bundle（`window.__ModuleLoader__.load` 格式，不用构建工具），同时注册到 `settings.section` 和 `settings.models.provider-card` 槽位，独立 **AnyRouter** 设置页与模型页卡片使用同一套界面。
 
-面板覆盖六项：`baseURL`、`maxRetries`、`initialDelayMs`、`maxDelayMs`、`maxOutputTokens`、`requestTimeoutMs`。写回走 `SettingsFormModel` → `settings.mutate`，与直接改 YAML 等价。
+面板覆盖八项：`baseURL`、`codexMode`、`defaultReasoningEffort`、`maxRetries`、`initialDelayMs`、`maxDelayMs`、`maxOutputTokens`、`requestTimeoutMs`。写回沿用 `SettingsFormModel` 的暂存与带版本检查的配置提交，点击「保存设置」才写入；「恢复默认」暂存清除覆盖值，「放弃更改」撤销草稿。保存失败保留输入，离开面板丢弃配置草稿。
+
+连接地址、编程智能体选项与 API 密钥直接可见，五项请求策略归入默认折叠的「高级选项」。密钥仍通过 `remote.credentials.set` 单独保存；凭据引用默认读取当前 `apiKeyEnv`，密钥保存成功后清空输入，留空不覆盖已有密钥。
+
+视觉使用柔和蓝色 `#4176E6`、白色面板与浅灰背景；宿主的 `body[data-ds-dark-theme]` 切换为炭灰配色。样式仅作用于插件面板。卡片容器窄于 560px 时表单自然改为单列，因此模型页的窄卡片也能适配；加载、不可用、只读、无效输入、未保存、保存中、成功和错误均有明确反馈，并支持键盘焦点与减少动画偏好。
+
+界面预览使用离线假配置与凭据服务，不连接真实中转。
+
+![AnyRouter 浅色桌面设置页](docs/images/anyrouter-codex-light-desktop.png)
+
+更多预览：[深色桌面](docs/images/anyrouter-codex-dark-desktop.png)、[浅色手机](docs/images/anyrouter-codex-light-mobile.png)、[深色手机](docs/images/anyrouter-codex-dark-mobile.png)。
 
 表单只做单层字段：`models`（数组对象）和 `retryableCodes`（数组）留在 YAML 里——设置页的表单原语只投影标量。
 
@@ -61,19 +94,19 @@ maxDelayMs: 60000        # 退避上限
 
 ## 离线验收
 
-`test.mjs` 用本地假上游跑完整链路，不连真实 API：文本流、工具调用流、429 归类、`retry-after` 透出、重试策略取值，共 18 项。
-
-跑法（需要能解析 `@deepseek-ai/dsh-llm`，所以放在 dsh 安装目录下的临时目录里）：
-
 ```bash
-D=/usr/local/lib/node_modules/@deepseek-ai/dsh/.anyrouter-test
-mkdir -p $D && cp lib/{wire,translate,adapter}.js test.mjs $D/
-cd $D && node test.mjs
+npm test
 ```
+
+测试包括 SSE 分帧与错误归类、提示词开启/关闭和无工具调用的作用域、原有系统指令与 schemas 保留、PTC 请求形状、双协议工具结果和推理元数据。
+
+`tests/codex-tool-loop.test.js` 进一步使用真实 dsh AgentLoop、原生文件/命令工具与 PTC，在临时工作区连接本机假 Responses 和 Anthropic 上游，验证连续或并行工具调用、结果回传、文件修改、执行验证命令和权限拒绝后的处理。无需 API key 或真实模型请求；这项集成测试需要本机安装 dsh SDK 和可运行 Bash 的环境。
+
+测试会自动查找本地安装的 dsh SDK，也可通过 `DSH_SDK_ROOT=/absolute/path/to/dsh npm test` 指定 dsh 包根目录。未找到 SDK 时，集成测试会明确跳过，其余离线单元测试仍可运行。
 
 ## 双协议：responses 与 anthropic
 
-这个中转把模型分属两条线，任何一条都覆盖不全（18 个模型的实测见下），所以 `models[]` 的每一项都带 `protocol`：
+模型按上游支持的协议分别使用两条接口（历史观测见下），所以 `models[]` 的每一项都带 `protocol`：
 
 ```yaml
 models:
@@ -109,9 +142,9 @@ models:
 | 12 个 `claude-*` | 404 | 503 / 429 `Service Unavailable` | 404 |
 | `gemini-2.5-pro`、`gpt-5-codex` | 404 | 404 | 404 |
 
-`/v1/chat/completions` 对这个中转**完全不存在**，18 个模型全 404。
+在这次观测中，18 个模型的 `/v1/chat/completions` 请求全部返回 404。
 
-`503` 是 new-api 的「该模型当前无可用渠道」，不是权限拒绝（权限会回「无权使用该模型」）。所以 claude 那条线是**接通但上游没服务**，渠道恢复后不用改代码就能用。
+当时 `503` 是 new-api 的「该模型当前无可用渠道」，权限拒绝则会回「无权使用该模型」。这说明当时 Claude 请求到达了 `/v1/messages`，但渠道不可用；渠道状态会变化，这张历史表不能代表当前可用性。
 
 
 ## 功能对齐（对照 commandcode 插件）
@@ -125,7 +158,10 @@ models:
 | 重试策略由插件自持（`providerRetryPolicy`） | 有 |
 | 错误可读化（状态码 → 可操作的解释） | 有 |
 | 失败请求快照（`~/.local/state/dsh-anyrouter/`） | 有 |
-| 浏览器侧设置页 | 有（6 个字段） |
+| 浏览器侧设置页 | 有（8 个字段） |
+| Codex 编程行为适配 | 有（AnyRouter 带工具请求，可关闭） |
+| 原生 / PTC 工具传输 | 复用当前 dsh 执行器 |
+| GPT 推理强度选择 | 有（精确匹配公开目录的 Responses 模型） |
 | 账号池 / 登录 / 订阅计划 / 用量查询 | **不适用**：anyrouter 用单一 API key，没有这些体系 |
 | 成本计价表 | **不做**：中转无公开单价，估出来的数只会误导 |
 
@@ -147,6 +183,10 @@ anthropic  → { type: 'image', source: { type: 'base64', media_type, data } }
 
 ## 已知限制
 
-- **图片不发送字节**。`ImageBlock` 只带 attachment id，要拿字节得接 attachment 服务；当前版本把图片替换成占位文本。需要看图的话要补 `imageRequestTarget()` 与字节读取。
-- 只实现 responses 协议；`gpt-6-astra-cc-format` 那种走 anthropic `/v1/messages` 的模型不在范围内。
+- 图片需要 dsh 附件服务且模型声明 `vision: true`；不可读取的附件会替换成占位文本。
+- 模型和推理档位的实际可用性由中转上游决定；客户端目录不会创建不存在的模型渠道。
 - 未接 `reasoning-delta` 的完整语义（只透传 summary/text delta），思考内容不会进上下文回放——这正是中转要的行为。
+
+## 许可证
+
+插件代码使用 [MIT](LICENSE)。`prompts/` 中派生自公开 OpenAI Codex 资源的提示词与模型目录使用 [Apache-2.0](prompts/LICENSE)，来源和修改说明见 [prompts/README.md](prompts/README.md)，并保留上游 [NOTICE](prompts/NOTICE)。

@@ -1,7 +1,7 @@
 {
   "name": "dsh-anyrouter-provider",
-  "version": "0.1.1",
-  "description": "把只开放 /v1/responses 的中转（anyrouter 等）做成 dsh 的一等 provider：自持 LlmAdapter、自组请求体、自解析 SSE，不改任何第三方 dist。",
+  "version": "0.1.5",
+  "description": "AnyRouter 的 dsh 原生双协议 provider，支持公开 Codex 提示词适配、dsh 工具调用与推理强度选择。",
   "type": "module",
   "main": "./lib/index.js",
   "exports": {
@@ -15,6 +15,8 @@
   },
   "files": [
     "lib",
+    "prompts",
+    "docs/images",
     "cordis.patch.yml",
     "README.md"
   ],
@@ -49,7 +51,7 @@
   "engines": {
     "node": ">=22"
   },
-  "license": "MIT",
+  "license": "MIT AND Apache-2.0",
   "scripts": {
     "test": "node --experimental-vm-modules --test tests/*.test.js"
   }

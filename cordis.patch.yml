@@ -12,8 +12,12 @@
       config:
         apiKeyEnv: ANY_API_KEY
         baseURL: https://anyrouter.top/v1
+        # 仅 AnyRouter 带工具请求使用公开 Codex 行为的 dsh 适配版。
+        codexMode: true
+        # auto 不发送 reasoning.effort；会话显式选择的强度优先。
+        defaultReasoningEffort: auto
         models:
-          # /v1/responses 这条线：目前只有这两个 gpt 模型有路由，18 个里其余全是 404。
+          # 这些 GPT 模型使用 /v1/responses。
           - id: gpt-6.1-sol
             name: gpt-6.1-sol
             contextWindow: 1000000
@@ -22,8 +26,7 @@
             name: gpt-6-astra
             contextWindow: 1000000
             protocol: responses
-          # /v1/messages（anthropic）这条线：13 个 claude 有路由，但当前整片 503。
-          # 上游恢复后这里直接就能选，不用再改代码。
+          # Claude 模型使用 /v1/messages（Anthropic）。
           - id: claude-sonnet-4-5-20250929
             name: claude-sonnet-4-5
             contextWindow: 1000000
