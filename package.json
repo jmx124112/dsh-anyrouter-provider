@@ -1,6 +1,6 @@
 {
   "name": "dsh-anyrouter-provider",
-  "version": "0.1.6",
+  "version": "0.2.0",
   "description": "AnyRouter 的 dsh 原生 Responses、Anthropic 与 Gemini provider，支持公开 Codex 提示词适配、dsh 工具调用与推理强度选择。",
   "type": "module",
   "main": "./lib/index.js",
@@ -46,6 +46,8 @@
     "@deepseek-ai/dsh-credentials": "*",
     "@deepseek-ai/dsh-launch-environment": "*",
     "@deepseek-ai/dsh-llm": "*",
+    "@deepseek-ai/dsh-llm-pi-ai": ">=0.2.2-rc.5",
+    "@earendil-works/pi-ai": ">=1.6.1",
     "@deepseek-ai/schemastery": "*"
   },
   "engines": {

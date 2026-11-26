@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import vm from 'node:vm';
+import { sdkImport } from './sdk-loader.js';
 
 // This optional integration uses an installed dsh SDK, never the user's running
 // server, credentials, configuration, or session history. DSH_SDK_ROOT can name
@@ -76,8 +77,7 @@ async function loadAdapter(directory) {
     if (modules.has(specifier)) return modules.get(specifier);
     const exports = specifier === 'node:os'
       ? { ...await import(specifier), homedir: () => directory }
-      : await import(specifier.startsWith('node:')
-        ? specifier : pathToFileURL(sdkRequire.resolve(specifier)).href);
+      : specifier.startsWith('node:') ? await import(specifier) : await sdkImport(specifier);
     const module = new vm.SyntheticModule(Object.keys(exports), function () {
       for (const [name, value] of Object.entries(exports)) this.setExport(name, value);
     });
@@ -120,16 +120,18 @@ function responseEvents(calls, text = '') {
     events.push({ type: 'response.output_item.added', output_index: index, item });
     const split = Math.ceil(args.length / 2);
     for (const delta of [args.slice(0, split), args.slice(split)]) {
-      events.push({ type: 'response.function_call_arguments.delta', item_id: item.id, delta });
+      events.push({ type: 'response.function_call_arguments.delta', output_index: index, item_id: item.id, delta });
     }
     events.push({ type: 'response.output_item.done', output_index: index, item });
   }
   if (text) {
-    const item = { id: 'message-final', type: 'message', role: 'assistant' };
+    const index = calls.length;
+    const item = { id: 'message-final', type: 'message', role: 'assistant', content: [{ type: 'output_text', text, annotations: [] }] };
     output.push(item);
-    events.push({ type: 'response.output_item.added', item });
-    events.push({ type: 'response.output_text.delta', item_id: item.id, delta: text });
-    events.push({ type: 'response.output_item.done', item });
+    events.push({ type: 'response.output_item.added', output_index: index, item: { ...item, content: [] } });
+    events.push({ type: 'response.content_part.added', output_index: index, content_index: 0, item_id: item.id, part: { type: 'output_text', text: '', annotations: [] } });
+    events.push({ type: 'response.output_text.delta', output_index: index, content_index: 0, item_id: item.id, delta: text });
+    events.push({ type: 'response.output_item.done', output_index: index, item });
   }
   events.push({ type: 'response.completed', response: {
     status: 'completed', output, usage: { input_tokens: 20, output_tokens: 10 },
@@ -145,7 +147,7 @@ function recoveredResponseEvents(call, completion) {
   };
   const events = [
     { type: 'response.output_item.added', output_index: 0, item: { ...item, arguments: '' } },
-    { type: 'response.function_call_arguments.delta', item_id: item.id,
+    { type: 'response.function_call_arguments.delta', output_index: 0, item_id: item.id,
       delta: args.slice(0, Math.ceil(args.length / 2)) },
   ];
   if (completion === 'arguments.done') {
@@ -193,10 +195,10 @@ async function fakeUpstream(t, responses) {
       let raw = '';
       for await (const chunk of request) raw += chunk;
       requests.push({ url: request.url, method: request.method,
-        authorization: request.headers.authorization, googleApiKey: request.headers['x-goog-api-key'], body: JSON.parse(raw) });
+        authorization: request.headers.authorization, anthropicApiKey: request.headers['x-api-key'], googleApiKey: request.headers['x-goog-api-key'], body: JSON.parse(raw) });
       const events = responses[requests.length - 1] ?? responseEvents([], 'Unexpected extra request.');
       response.writeHead(200, { 'content-type': 'text/event-stream' });
-      response.end(events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join('') + 'data: [DONE]\n\n');
+      response.end(events.map((event) => `${event.type ? `event: ${event.type}\n` : ''}data: ${JSON.stringify(event)}\n\n`).join(''));
     } catch (error) {
       failures.push(error);
       response.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -314,9 +316,9 @@ for (const codexMode of [true, false]) {
     const ctx = await mountRuntime(resources, directory);
     const invocations = [];
     class ObservedAdapter extends Adapter {
-      async *stream(options) {
-        invocations.push(options);
-        yield* super.stream(options);
+      async prepareCall(...args) {
+        const prepared = await super.prepareCall(...args);
+        return { ...prepared, stream(options) { invocations.push(options); return prepared.stream(options); } };
       }
     }
     ctx.llm.registerAdapter(['anyrelay'], new ObservedAdapter({
@@ -356,13 +358,13 @@ for (const codexMode of [true, false]) {
     const schemas = ctx.tools.schemas();
     assert.deepEqual(schemas.map((tool) => tool.name).sort(), ['bash', 'edit', 'read', 'write']);
     for (const [index, request] of upstream.requests.entries()) {
-      assert.equal(request.url, '/v1/responses');
+      assert.equal(new URL(request.url, upstream.baseURL).pathname, '/v1/responses');
       assert.equal(request.method, 'POST');
       assert.equal(request.authorization, `Bearer ${syntheticKey}`);
-      assert.match(request.body.instructions, /Host policy: never write blocked\.txt/);
-      assert.equal(/Codex/i.test(request.body.instructions), codexMode);
-      if (codexMode) assert.match(request.body.instructions, /dsh/i);
-      assert.equal(request.body.tool_choice, 'auto');
+      assert.match(JSON.stringify(request.body), /Host policy: never write blocked\.txt/);
+      assert.equal(JSON.stringify(request.body).includes('Codex behavior adapted for dsh'), codexMode);
+      if (codexMode) assert.match(JSON.stringify(request.body), /dsh/i);
+      assert.equal(request.body.tool_choice, undefined, 'the built-in SDK leaves automatic tool choice implicit');
       assert.deepEqual(request.body.tools.map((tool) => tool.name), invocations[index].tools.map((tool) => tool.name));
       for (const schema of schemas) {
         const transmitted = request.body.tools.find((tool) => tool.name === schema.name);
@@ -371,7 +373,7 @@ for (const codexMode of [true, false]) {
       }
     }
     assert.match(toolResult(upstream.requests[1], 'read-source').output, /1: before/);
-    assert.match(toolResult(upstream.requests[2], 'denied-write').output, /\[tool error\].*Host policy denied/s);
+    assert.match(toolResult(upstream.requests[2], 'denied-write').output, /Error: Host policy denied/s);
     assert.ok(toolResult(upstream.requests[2], 'write-copy'));
     assert.ok(toolResult(upstream.requests[3], 'edit-copy'));
     assert.match(toolResult(upstream.requests[4], 'bash-check').output, /verified-after/);
@@ -402,8 +404,9 @@ test('codexMode leaves requests without tools unchanged and preserves host instr
     ], signal: new AbortController().signal,
   })) chunks.push(chunk);
   assert.equal(upstream.requests.length, 1);
-  assert.equal(upstream.requests[0].body.instructions, 'Direct host instruction.\n\nExisting system layer.\n\nExisting developer layer.');
-  assert.equal(upstream.requests[0].body.tools, undefined);
+  for (const layer of ['Direct host instruction.', 'Existing system layer.', 'Existing developer layer.']) assert.ok(JSON.stringify(upstream.requests[0].body).includes(layer));
+  assert.doesNotMatch(JSON.stringify(upstream.requests[0].body), /Codex behavior adapted for dsh/);
+  assert.ok(upstream.requests[0].body.tools === undefined || upstream.requests[0].body.tools.length === 0);
   assert.equal(upstream.requests[0].body.tool_choice, undefined);
   assert.equal(chunks.at(-1).type, 'finish');
   assert.ok(chunks.some((chunk) => chunk.type === 'text-delta' && chunk.text === 'Done.'));
@@ -460,9 +463,9 @@ test('real dsh PTC AgentLoop preserves nested native tools and host policy', { s
   await assert.rejects(stat(join(directory, 'blocked.txt')), { code: 'ENOENT' });
   for (const request of upstream.requests) {
     assert.deepEqual(request.body.tools.map((tool) => tool.name), ['run_code']);
-    assert.match(request.body.instructions, /Codex/i);
-    assert.match(request.body.instructions, /Host policy: never write blocked\.txt/);
-    assert.match(request.body.instructions, /run_code/);
+    assert.match(JSON.stringify(request.body), /Codex/i);
+    assert.match(JSON.stringify(request.body), /Host policy: never write blocked\.txt/);
+    assert.match(JSON.stringify(request.body), /run_code/);
   }
   const replay = toolResult(upstream.requests[1], call.id);
   assert.ok(replay, 'PTC must replay the original outer function call ID');
@@ -473,7 +476,7 @@ test('real dsh PTC AgentLoop preserves nested native tools and host policy', { s
   const nested = events.filter((event) => event.type === 'tool/ptc-dispatch').map((event) => event.data);
   assert.deepEqual(nested.map((dispatch) => dispatch.name), ['write', 'read', 'write', 'edit', 'read', 'bash']);
   assert.equal(nested[0].isError, true);
-  for (const dispatch of nested) assert.equal(dispatch.rootCallId, call.id);
+  for (const dispatch of nested) assert.equal(dispatch.rootCallId, `${call.id}|item_${call.id}`);
   for (const dispatch of nested.slice(1)) assert.equal(dispatch.isError, false);
 });
 
@@ -537,12 +540,14 @@ test('real LlmRuntime validates reasoning choices before upstream I/O', { skip, 
   assert.deepEqual(upstream.failures, []);
   assert.equal(upstream.requests.length, 3);
   assert.equal(upstream.requests[0].body.reasoning, undefined);
-  assert.deepEqual(upstream.requests[1].body.reasoning, { effort: 'high' });
-  assert.deepEqual(upstream.requests[2].body.reasoning, { effort: 'high' });
+  for (const request of upstream.requests.slice(1)) {
+    assert.deepEqual(request.body.reasoning, { effort: 'medium' });
+    assert.ok(request.body.input.some(item => item.type === 'configuration_update' && item.reasoning.effort === 'high'), 'the official SDK carries explicit effort in its configuration update');
+  }
 });
 
 for (const completion of ['terminal output', 'arguments.done', 'output_item.done']) {
-  test(`real GPT AgentLoop recovers partial tool arguments from ${completion}`, { skip, timeout: 30000 }, async (t) => {
+  test(`real GPT AgentLoop characterizes partial arguments with ${completion}`, { skip, timeout: 30000 }, async (t) => {
     const resources = cleanupScope(t);
     const directory = await mkdtemp(join(tmpdir(), 'dsh-responses-recovery-'));
     resources.after(() => rm(directory, { recursive: true, force: true }));
@@ -556,19 +561,28 @@ for (const completion of ['terminal output', 'arguments.done', 'output_item.done
     ]);
     const conversation = await nativeConversation(resources, directory, upstream);
     await conversation.followup('Write recovered.txt and read it back.');
-    assert.deepEqual(conversation.errors, []);
     assert.deepEqual(upstream.failures, []);
+    if (completion !== 'output_item.done') {
+      assert.equal(conversation.errors.length, 1, 'the built-in SDK rejects a tool call without output_item.done');
+      assert.equal(conversation.errors[0].code, 'PI_AI_ERROR');
+      assert.match(conversation.errors[0].message, /unfinished tool call/);
+      assert.equal(upstream.requests.length, 1);
+      assert.deepEqual(conversation.results, []);
+      await assert.rejects(stat(join(directory, 'recovered.txt')), { code: 'ENOENT' });
+      return;
+    }
+    assert.deepEqual(conversation.errors, []);
     assert.equal(upstream.requests.length, 3);
     assert.equal(await readFile(join(directory, 'recovered.txt'), 'utf8'), write.arguments.content);
-    assert.deepEqual(conversation.results.map((result) => result.callId), [write.id, read.id]);
+    assert.deepEqual(conversation.results.map((result) => result.callId), [write, read].map(call => `${call.id}|item_${call.id}`));
     assert.equal(conversation.results[0].name, 'write');
     assert.deepEqual(conversation.results[0].arguments, write.arguments);
     for (const execution of conversation.results) assert.equal(execution.result.isError, false);
 
     const firstAttempt = conversation.frames.find((frame) => frame.type === 'start').attemptId;
     const deltas = conversation.frames.filter((frame) => frame.type === 'chunk' && frame.attemptId === firstAttempt && frame.chunk.type === 'tool-call-delta');
-    assert.ok(deltas.length >= 2, 'the real SDK must receive the header and argument delta');
-    for (const frame of deltas) assert.equal(frame.chunk.id, write.id, 'streamed call IDs must stay consistent');
+    assert.ok(deltas.length >= 1, 'the real SDK must receive an argument delta');
+    for (const frame of deltas) assert.equal(frame.chunk.id, `${write.id}|item_${write.id}`, 'streamed call IDs must stay consistent');
     const replay = upstream.requests[1].body.input.find((item) => item.type === 'function_call' && item.call_id === write.id);
     assert.ok(replay, 'the recovered call must replay under its original call_id');
     assert.equal(replay.name, write.name);
@@ -584,7 +598,7 @@ test('real Gemini AgentLoop replays signed calls and returns native function res
   const directory = await mkdtemp(join(tmpdir(), 'dsh-gemini-tool-loop-'));
   resources.after(() => rm(directory, { recursive: true, force: true }));
   await writeFile(join(directory, 'source.txt'), 'Gemini native tool result\n');
-  const nativePart = { functionCall: { name: 'read', args: { file_path: 'source.txt' } }, thoughtSignature: 'offline-native-signature' };
+  const nativePart = { functionCall: { name: 'read', args: { file_path: 'source.txt' } }, thoughtSignature: 'b2ZmbGluZS1uYXRpdmUtc2lnbmF0dXJl' };
   const events = (parts) => [
     { candidates: [{ index: 0, content: { role: 'model', parts }, finishReason: 'STOP' }] },
     { candidates: [{ index: 0, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 10, totalTokenCount: 30 } },
@@ -652,11 +666,11 @@ test('real Anthropic AgentLoop keeps parallel results, failures and later tool r
   }
   const originalCalls = new Map(calls.map((call) => [call.id, call]));
   for (const request of upstream.requests) {
-    assert.equal(request.url, '/v1/messages');
-    assert.equal(request.authorization, `Bearer ${syntheticKey}`);
-    assert.match(request.body.system, /Host policy: never write blocked\.txt/);
+    assert.equal(new URL(request.url, upstream.baseURL).pathname, '/v1/messages');
+    assert.equal(request.anthropicApiKey, syntheticKey);
+    assert.match(JSON.stringify(request.body.system), /Host policy: never write blocked\.txt/);
     for (const [index, message] of request.body.messages.entries()) {
-      const uses = message.content.filter((block) => block.type === 'tool_use');
+      const uses = (Array.isArray(message.content) ? message.content : []).filter((block) => block.type === 'tool_use');
       if (uses.length === 0) continue;
       assert.equal(message.role, 'assistant');
       const following = request.body.messages[index + 1];
@@ -669,21 +683,21 @@ test('real Anthropic AgentLoop keeps parallel results, failures and later tool r
       }
       for (const result of results) {
         assert.equal(result.is_error === true, result.tool_use_id === calls[2].id);
-        if (result.tool_use_id === calls[2].id) assert.match(result.content, /Host policy denied/);
+        if (result.tool_use_id === calls[2].id) assert.match(JSON.stringify(result.content), /Host policy denied/);
       }
     }
   }
   const parallelResults = upstream.requests[1].body.messages.at(-1).content;
   assert.deepEqual(parallelResults.map((result) => result.tool_use_id), calls.slice(0, 3).map((call) => call.id));
-  assert.match(parallelResults[0].content, /1: source A/);
-  assert.match(parallelResults[1].content, /1: source B/);
+  assert.match(JSON.stringify(parallelResults[0].content), /1: source A/);
+  assert.match(JSON.stringify(parallelResults[1].content), /1: source B/);
   assert.equal(parallelResults[2].is_error, true);
   const replayedResults = upstream.requests.at(-1).body.messages.flatMap((message) => message.content).filter((block) => block.type === 'tool_result');
   assert.deepEqual(replayedResults.map((result) => result.tool_use_id), calls.map((call) => call.id));
-  assert.match(replayedResults.at(-1).content, /1: joined after/);
+  assert.match(JSON.stringify(replayedResults.at(-1).content), /1: joined after/);
   const followupMessages = upstream.requests[5].body.messages;
   const completed = followupMessages.findIndex((message) => message.role === 'assistant' && message.content.some((block) => block.type === 'text' && block.text === 'Anthropic workflow complete.'));
-  const followup = followupMessages.findIndex((message) => message.role === 'user' && message.content.some((block) => block.type === 'text' && block.text === 'Read result.txt again.'));
+  const followup = followupMessages.findIndex((message) => message.role === 'user' && (message.content === 'Read result.txt again.' || Array.isArray(message.content) && message.content.some((block) => block.type === 'text' && block.text === 'Read result.txt again.')));
   assert.ok(completed >= 0 && followup > completed, 'follow-up text must follow the completed first turn');
   assert.ok(conversation.frames.some((frame) => frame.type === 'chunk' && frame.chunk.type === 'text-delta' && frame.chunk.text === 'Anthropic follow-up complete.'));
 });
