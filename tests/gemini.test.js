@@ -179,3 +179,10 @@ test('adapter uses native Gemini HTTP headers and SSE, never Responses fallback'
   await assert.rejects(async () => { for await (const chunk of adapter.stream({ model: 'gemini-4-neon', messages: [] })) void chunk; }, (error) => error.code === 'INVALID_REQUEST');
   assert.equal(requests.length, 1);
 });
+
+test('empty placeholder and pre-content signature preserve replay', async () => {
+  const chunks = await consume([candidate([{}, {thoughtSignature:'signed',thought:true}]), candidate([{text:'OK'}, {}], 'STOP')]);
+  assert.equal(chunks.find(x=>x.type==='text-delta').text,'OK');
+  const finish=chunks.find(x=>x.type==='finish');
+  assert.equal(finish.replayState.blocks[0].parts[0].thoughtSignature,'signed');
+});
