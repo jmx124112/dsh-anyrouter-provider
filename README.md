@@ -2,6 +2,16 @@
 
 把 anyrouter.top 这类分别提供 `/v1/responses` 与 `/v1/messages` 的中转做成 dsh 的一等 provider。设计参照 `@mars-sea/dsh-commandcode-provider`：自己实现 `LlmAdapter`、自己组装请求体、自己解析 SSE，**不依赖 dsh 内置的 pi-ai 适配器，也不改任何第三方 dist 文件**。
 
+## 上游模型刷新与多选（0.1.6）
+
+「设置 → AnyRouter → 上游模型」提供「刷新全部模型」按钮，展示上游 `/models` 的全部模型与已有配置。刷新本身不改变启用选择；已有五个选择或当前其他选择原样保留。勾选多个模型后点击「保存设置」，沿用宿主带版本检查的配置提交，分别保存模型元数据 `models` 和启用目录 `visibleModels`。界面要求至少启用一个模型，避免 `visibleModels: []` 在既有适配器中表示全部启用的歧义。
+
+刷新使用真实 `ctx.llm.registerModelDiscovery` / `remote.llm.discoverModels` 接口，服务端从当前已保存的 `baseURL` 和既有凭据解析链请求 `/models`，不将密钥返回浏览器。修改连接设置或密钥后先保存，再刷新；模型发现超时为 30 秒，拒绝重定向，失败仅返回固定诊断，避免上游错误正文泄漏密钥。
+
+GPT 自动映射 Responses，Claude 与含 `cc-format` 的模型映射 Anthropic，Gemini 映射 Gemini；未知名称先选择协议再勾选。已有名称、上下文容量、vision 与协议保持不变；新增模型仅采用上游明确披露的容量与输入类型，未披露容量继承 `defaultContextWindow`，不按名称猜测 vision。刷新成功、刷新失败、保存中、保存失败及保存成功都有反馈。
+
+本版本自动化覆盖服务端发现、固定错误脱敏、协议映射、五选保持、多选数组暂存、未知协议禁选和禁止清空。未部署或重启宿主，也未对真实 AnyRouter 账号调用上游；真实浏览器与线上回包仍待部署后验证。
+
 ## 工具调用修复（0.1.5）
 
 Responses 中转漏发 `response.output_item.done` 时，现在仍保留工具名与原始 `call_id`，并从参数完成事件或最终 response output 恢复完整参数。工具参数的 delta 也保持同一调用 ID；最终完整参数优先于已接收的片段，避免残缺 JSON 被交给执行器。
@@ -84,7 +94,7 @@ maxDelayMs: 60000        # 退避上限
 
 更多预览：[深色桌面](docs/images/anyrouter-codex-dark-desktop.png)、[浅色手机](docs/images/anyrouter-codex-light-mobile.png)、[深色手机](docs/images/anyrouter-codex-dark-mobile.png)。
 
-表单只做单层字段：`models`（数组对象）和 `retryableCodes`（数组）留在 YAML 里——设置页的表单原语只投影标量。
+模型多选在 `SettingsFormModel` 中以 JSON 数组字段暂存，最终仍是原生 `models` / `visibleModels` 数组；`retryableCodes` 继续在 YAML 中编辑。
 
 `lib/client.js` 的必要条件有两个，缺一个面板就不出现：
 
