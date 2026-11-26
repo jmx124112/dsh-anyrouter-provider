@@ -1,7 +1,7 @@
 {
   "name": "dsh-anyrouter-provider",
   "version": "0.1.5",
-  "description": "AnyRouter 的 dsh 原生双协议 provider，支持公开 Codex 提示词适配、dsh 工具调用与推理强度选择。",
+  "description": "AnyRouter 的 dsh 原生 Responses、Anthropic 与 Gemini provider，支持公开 Codex 提示词适配、dsh 工具调用与推理强度选择。",
   "type": "module",
   "main": "./lib/index.js",
   "exports": {

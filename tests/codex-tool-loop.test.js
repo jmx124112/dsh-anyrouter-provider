@@ -193,7 +193,7 @@ async function fakeUpstream(t, responses) {
       let raw = '';
       for await (const chunk of request) raw += chunk;
       requests.push({ url: request.url, method: request.method,
-        authorization: request.headers.authorization, body: JSON.parse(raw) });
+        authorization: request.headers.authorization, googleApiKey: request.headers['x-goog-api-key'], body: JSON.parse(raw) });
       const events = responses[requests.length - 1] ?? responseEvents([], 'Unexpected extra request.');
       response.writeHead(200, { 'content-type': 'text/event-stream' });
       response.end(events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join('') + 'data: [DONE]\n\n');
@@ -258,7 +258,7 @@ async function mountRuntime(t, directory, mode = 'native') {
 async function nativeConversation(resources, directory, upstream, protocol = 'responses') {
   const Adapter = await loadAdapter(directory);
   const ctx = await mountRuntime(resources, directory);
-  const model = protocol === 'anthropic' ? 'offline-claude' : 'offline-gpt';
+  const model = protocol === 'anthropic' ? 'offline-claude' : protocol === 'gemini' ? 'offline-gemini' : 'offline-gpt';
   ctx.llm.registerAdapter(['anyrelay'], new Adapter({
     options: () => ({ ...settings(upstream.baseURL, true), models: [{ id: model, protocol }] }),
     resolveApiKey: async () => syntheticKey,
@@ -578,6 +578,40 @@ for (const completion of ['terminal output', 'arguments.done', 'output_item.done
     assert.ok(conversation.frames.some((frame) => frame.type === 'chunk' && frame.chunk.type === 'text-delta' && frame.chunk.text === 'Recovered and verified.'));
   });
 }
+
+test('real Gemini AgentLoop replays signed calls and returns native function responses', { skip, timeout: 30000 }, async (t) => {
+  const resources = cleanupScope(t);
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-gemini-tool-loop-'));
+  resources.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(join(directory, 'source.txt'), 'Gemini native tool result\n');
+  const nativePart = { functionCall: { name: 'read', args: { file_path: 'source.txt' } }, thoughtSignature: 'offline-native-signature' };
+  const events = (parts) => [
+    { candidates: [{ index: 0, content: { role: 'model', parts }, finishReason: 'STOP' }] },
+    { candidates: [{ index: 0, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 10, totalTokenCount: 30 } },
+  ];
+  const upstream = await fakeUpstream(resources, [events([nativePart]), events([{ text: 'Gemini read complete.' }])]);
+  const conversation = await nativeConversation(resources, directory, upstream, 'gemini');
+  await conversation.followup('Read source.txt through the native tool.');
+  assert.deepEqual(conversation.errors, []);
+  assert.deepEqual(upstream.failures, []);
+  assert.equal(upstream.requests.length, 2);
+  assert.equal(conversation.results.length, 1);
+  assert.equal(conversation.results[0].name, 'read');
+  for (const request of upstream.requests) {
+    assert.equal(request.url, '/v1beta/models/offline-gemini:streamGenerateContent?alt=sse');
+    assert.equal(request.authorization, undefined);
+    assert.equal(request.googleApiKey, syntheticKey);
+    assert.ok(request.body.tools[0].functionDeclarations.some((tool) => tool.name === 'read'));
+    assert.match(request.body.systemInstruction.parts[0].text, /Host policy: never write blocked\.txt/);
+  }
+  const parts = upstream.requests[1].body.contents.flatMap((message) => message.parts);
+  assert.deepEqual(parts.find((part) => part.functionCall), nativePart);
+  const result = parts.find((part) => part.functionResponse).functionResponse;
+  assert.equal(result.name, 'read');
+  assert.equal(result.id, undefined, 'a synthetic dsh id must not be sent as a native Gemini id');
+  assert.match(result.response.output, /Gemini native tool result/);
+  assert.ok(conversation.frames.some((frame) => frame.type === 'chunk' && frame.chunk.type === 'text-delta' && frame.chunk.text === 'Gemini read complete.'));
+});
 
 test('real Anthropic AgentLoop keeps parallel results, failures and later tool rounds in order', { skip, timeout: 30000 }, async (t) => {
   const resources = cleanupScope(t);

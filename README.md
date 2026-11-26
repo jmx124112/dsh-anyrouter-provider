@@ -98,15 +98,15 @@ maxDelayMs: 60000        # 退避上限
 npm test
 ```
 
-测试包括 SSE 分帧与错误归类、提示词开启/关闭和无工具调用的作用域、原有系统指令与 schemas 保留、PTC 请求形状、双协议工具结果和推理元数据。
+测试包括 SSE 分帧与错误归类、提示词开启/关闭和无工具调用的作用域、原有系统指令与 schemas 保留、PTC 请求形状、三协议工具结果和推理元数据、Gemini 终止后 usage 与 thoughtSignature 回放。
 
-`tests/codex-tool-loop.test.js` 进一步使用真实 dsh AgentLoop、原生文件/命令工具与 PTC，在临时工作区连接本机假 Responses 和 Anthropic 上游，验证连续或并行工具调用、结果回传、文件修改、执行验证命令和权限拒绝后的处理。无需 API key 或真实模型请求；这项集成测试需要本机安装 dsh SDK 和可运行 Bash 的环境。
+`tests/codex-tool-loop.test.js` 进一步使用真实 dsh AgentLoop、原生文件/命令工具与 PTC，在临时工作区连接本机假 Responses、Anthropic 和 Gemini 上游，验证连续或并行工具调用、结果回传、文件修改、执行验证命令和权限拒绝后的处理。无需 API key 或真实模型请求；这项集成测试需要本机安装 dsh SDK 和可运行 Bash 的环境。
 
 测试会自动查找本地安装的 dsh SDK，也可通过 `DSH_SDK_ROOT=/absolute/path/to/dsh npm test` 指定 dsh 包根目录。未找到 SDK 时，集成测试会明确跳过，其余离线单元测试仍可运行。
 
-## 双协议：responses 与 anthropic
+## 原生协议：responses、anthropic 与 gemini
 
-模型按上游支持的协议分别使用两条接口（历史观测见下），所以 `models[]` 的每一项都带 `protocol`：
+模型按上游支持的协议选择独立实现（历史观测见下），`models[]` 的每一项使用 `protocol` 分流；未知协议显式报错，不回退 Responses：
 
 ```yaml
 models:
@@ -114,9 +114,11 @@ models:
     protocol: responses      # → POST /v1/responses
   - id: claude-sonnet-4-5-20250929
     protocol: anthropic      # → POST /v1/messages
+  - id: gemini-4-neon
+    protocol: gemini         # → POST /v1beta/models/gemini-4-neon:streamGenerateContent?alt=sse
 ```
 
-不走同一套实现，是因为两种协议的请求与事件形状完全不同：
+各协议的请求与事件形状不同，原有两条协议的主要差异如下：
 
 | | responses | anthropic |
 |---|---|---|
@@ -126,7 +128,11 @@ models:
 | 流事件 | `response.output_text.delta` 等 | `message_start` / `content_block_delta` / `message_delta` |
 | 必填 | — | `max_tokens`（缺失直接 400） |
 
-两条线最后都翻成同一套 `StreamChunk`，上层无感。
+Gemini 使用 `contents`、`systemInstruction`、`functionDeclarations`（`parametersJsonSchema`）、`functionCall` 和 `functionResponse`，认证头为 `x-goog-api-key`。默认 `baseURL: https://anyrouter.top/v1` 转成同 origin 的 `/v1beta/models/{model}:streamGenerateContent?alt=sse`；自定义代理路径前缀保留，末尾 `/v1` 或 `/v1beta` 会替换为 `/v1beta`。
+
+Gemini 的文本与 `thought` 映射为 text/reasoning delta，函数映射为工具块；原生调用 ID 与名称配对，无原生 ID 时 dsh 只生成本地 ID。`thoughtSignature` 通过 dsh 的 `finish.replayState` 无损保存并在下一轮回传。重复终止帧只收尾一次，继续读取最终 usage；输出计数包含 candidates 与 thoughts，缓存和 reasoning 单列。截断、过滤及不支持的响应结构显式报错，`MAX_TOKENS` 不派发可能残缺的工具调用。
+
+三条线最后都翻成同一套 `StreamChunk`，上层无感。
 
 **注意配置有两份**：插件自带的 `cordis.patch.yml` 提供默认值；一旦在设置页点过保存，dsh 会把完整 config 写进 profile 的 `~/.dsh/profiles/web/cordis.patch.yml`，而覆盖层是**整体替换**（不是深合并）。所以设置页保存过之后，要改 `models` 得改 profile 那份，改插件目录这份不生效。
 
@@ -151,7 +157,7 @@ models:
 
 | 能力 | 状态 |
 |---|---|
-| 双线协议（responses / anthropic） | 有 |
+| 原生三协议（responses / anthropic / gemini） | 有 |
 | 图片输入（长边 1568、1MiB 上限、按附件缓存） | 有 |
 | 模型能力声明（`inputModalities` / `contextWindow` / 默认输出上限） | 有 |
 | 模型可见性过滤（`visibleModels`） | 有 |
