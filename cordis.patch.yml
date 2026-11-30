@@ -26,10 +26,11 @@
             name: gpt-6-astra
             contextWindow: 1000000
             protocol: responses
-          # Neon 使用 Gemini 原生 streamGenerateContent，不走 Responses。
+          # Neon 走 Gemini 原生非流式 generateContent，不走 Responses。
           - id: gemini-4-neon
             name: gemini-4-neon
             protocol: gemini
+            vision: true
           # Claude 模型使用 /v1/messages（Anthropic）。
           - id: claude-sonnet-4-5-20250929
             name: claude-sonnet-4-5
