@@ -68,9 +68,12 @@ async function generate(adapter, options) {
 for (const [protocol, model, path] of [
   ['responses', 'gpt-6.1-sol', '/v1/responses'],
   ['anthropic', 'claude-opus-4-6', '/v1/messages'],
-  ['gemini', 'gemini-4-neon', '/v1beta/models/gemini-4-neon:streamGenerateContent?alt=sse'],
+  ['gemini', 'gemini-4-neon', '/v1beta/models/gemini-4-neon:generateContent'],
 ]) test(`real SDK ${protocol}: tool execution result and durable replay`, { skip: sdkSkip, timeout: 30000 }, async t => {
-  const upstream = await server(t, (_request, n) => ({ events: protocol === 'responses' ? responseEvents(n === 1) : protocol === 'anthropic' ? anthropicEvents(n === 1) : googleEvents(n === 1) }));
+  // Gemini is fetched non-streamed: the relay answers one JSON body, not SSE frames.
+  const upstream = await server(t, (_request, n) => protocol === 'gemini'
+    ? { status: 200, body: googleEvents(n === 1)[0] }
+    : { events: protocol === 'responses' ? responseEvents(n === 1) : anthropicEvents(n === 1) });
   const config = settings(upstream.baseURL);
   const adapter = new workspace.AnyRouterAdapter({ options: () => config, resolveApiKey: async () => key });
   const options = { provider: 'anyrelay', model, sessionId: 'stable-session', system: 'HOST_LAYER', tools: [tool], messages: [user()] };
@@ -89,7 +92,7 @@ for (const [protocol, model, path] of [
   assert.equal(upstream.requests.length, 2);
   for (const request of upstream.requests) {
     assert.equal(new URL(request.url, upstream.baseURL).pathname, path.split('?')[0]);
-    if (protocol === 'gemini') assert.equal(new URL(request.url, upstream.baseURL).searchParams.get('alt'), 'sse');
+    if (protocol === 'gemini') assert.equal(new URL(request.url, upstream.baseURL).searchParams.has('alt'), false);
     assert.equal(protocol === 'gemini' ? request.headers['x-goog-api-key'] : protocol === 'anthropic' ? request.headers['x-api-key'] : request.headers.authorization, protocol === 'responses' ? `Bearer ${key}` : key);
   }
   const replay = upstream.requests[1].body;

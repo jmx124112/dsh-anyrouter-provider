@@ -197,6 +197,11 @@ async function fakeUpstream(t, responses) {
       requests.push({ url: request.url, method: request.method,
         authorization: request.headers.authorization, anthropicApiKey: request.headers['x-api-key'], googleApiKey: request.headers['x-goog-api-key'], body: JSON.parse(raw) });
       const events = responses[requests.length - 1] ?? responseEvents([], 'Unexpected extra request.');
+      if (request.url.includes(':generateContent')) {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify(events));
+        return;
+      }
       response.writeHead(200, { 'content-type': 'text/event-stream' });
       response.end(events.map((event) => `${event.type ? `event: ${event.type}\n` : ''}data: ${JSON.stringify(event)}\n\n`).join(''));
     } catch (error) {
@@ -599,10 +604,11 @@ test('real Gemini AgentLoop replays signed calls and returns native function res
   resources.after(() => rm(directory, { recursive: true, force: true }));
   await writeFile(join(directory, 'source.txt'), 'Gemini native tool result\n');
   const nativePart = { functionCall: { name: 'read', args: { file_path: 'source.txt' } }, thoughtSignature: 'b2ZmbGluZS1uYXRpdmUtc2lnbmF0dXJl' };
-  const events = (parts) => [
-    { candidates: [{ index: 0, content: { role: 'model', parts }, finishReason: 'STOP' }] },
-    { candidates: [{ index: 0, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 10, totalTokenCount: 30 } },
-  ];
+  // Gemini is fetched non-streamed, so one JSON body carries parts, finish and usage together.
+  const events = (parts) => ({
+    candidates: [{ index: 0, content: { role: 'model', parts }, finishReason: 'STOP' }],
+    usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 10, totalTokenCount: 30 },
+  });
   const upstream = await fakeUpstream(resources, [events([nativePart]), events([{ text: 'Gemini read complete.' }])]);
   const conversation = await nativeConversation(resources, directory, upstream, 'gemini');
   await conversation.followup('Read source.txt through the native tool.');
@@ -612,7 +618,7 @@ test('real Gemini AgentLoop replays signed calls and returns native function res
   assert.equal(conversation.results.length, 1);
   assert.equal(conversation.results[0].name, 'read');
   for (const request of upstream.requests) {
-    assert.equal(request.url, '/v1beta/models/offline-gemini:streamGenerateContent?alt=sse');
+    assert.equal(request.url, '/v1beta/models/offline-gemini:generateContent');
     assert.equal(request.authorization, undefined);
     assert.equal(request.googleApiKey, syntheticKey);
     assert.ok(request.body.tools[0].functionDeclarations.some((tool) => tool.name === 'read'));

@@ -1,6 +1,6 @@
 # dsh-anyrouter-provider
 
-AnyRouter 的 dsh provider，路由仍为 `anyrelay`。0.2.0 将三协议推理全部交给宿主的 `PiAiAdapter`：GPT → Responses，Claude → Anthropic，Gemini → Google。插件只保留设置、凭据解析、模型发现与多选、Codex 行为提示词和中转必需的 payload 补充；不修改第三方包，不自持 HTTP/SSE 解析器。
+AnyRouter 的 dsh provider，路由仍为 `anyrelay`。0.2.x 将三协议推理全部交给宿主的 `PiAiAdapter`：GPT → Responses，Claude → Anthropic，Gemini → Google。插件只保留设置、凭据解析、模型发现与多选、Codex 行为提示词和中转必需的 payload 补充；不修改第三方包，不自持 HTTP/SSE 解析器。0.2.1 起 Gemini 走非流式 `generateContent`：中转对该通道的 `streamGenerateContent` 长期不返回数据，而 `generateContent` 稳定应答，因此插件把完成的 JSON 重放为单帧 SSE，交回 SDK 原有解析路径。
 
 ## 0.2.0：迁移到内置适配器
 
@@ -72,7 +72,7 @@ models:
   - id: claude-fable-5-2
     protocol: anthropic  # /v1/messages，SDK 可附 beta 查询参数
   - id: gemini-4-neon
-    protocol: gemini     # /v1beta/models/{id}:streamGenerateContent?alt=sse
+    protocol: gemini     # 非流式 /v1beta/models/{id}:generateContent
 ```
 
 保留自定义路径前缀；Anthropic SDK 自己补 `/v1/messages`，Google SDK 的 base URL 保留 `/v1beta` 并使用空 API version，避免重复路径。未知协议报错，不回退 Responses。
@@ -117,7 +117,7 @@ DSH_SDK_ROOT=/absolute/path/to/dsh npm test
 
 SDK 测试通过真实安装包运行，不 stub `PiAiAdapter`、官方 provider、BlockAssembler 或 AgentLoop。仓库独立运行时测试 loader 查找安装路径；未找到 SDK会明确跳过相关测试，不用假实现冒充通过。
 
-`tests/builtin-sdk.test.js` 在本机 HTTP fixtures 上验证三协议真实路由、认证、必需字段、工具结果、持久 replay、Gemini 签名与 functionCall ID、配置快照、401/400/429/503 分类、截断和未知失败。`tests/codex-tool-loop.test.js` 保留真实 dsh 原生工具和 PTC 执行：临时目录读写编辑、Bash 验证、宿主拦截写入、并行工具结果、后续轮次、三协议和推理 preflight。旧 parser 专用测试随死模块移除，缺帧差异保留为真实 AgentLoop 行为测试。模型发现、多选、元数据和提示词单元测试继续保留。
+`tests/builtin-sdk.test.js` 在本机 HTTP fixtures 上验证三协议真实路由、认证、必需字段、工具结果、持久 replay、Gemini 签名与 functionCall ID、配置快照、401/400/429/503 分类、截断和未知失败。`tests/gemini-nonstream.test.js` 验证路径归一、`alt` 移除、空响应拒绝、非 Gemini 流量透传，并用真实 Google SDK 证明单帧 SSE 能还原文本、`stop` 与用量。`tests/codex-tool-loop.test.js` 保留真实 dsh 原生工具和 PTC 执行：临时目录读写编辑、Bash 验证、宿主拦截写入、并行工具结果、后续轮次、三协议和推理 preflight。旧 parser 专用测试随死模块移除，缺帧差异保留为真实 AgentLoop 行为测试。模型发现、多选、元数据和提示词单元测试继续保留。
 
 2026-11-02 真实上游只读 smoke 使用现有 dsh 密钥，经 stdin 传递而不打印：`gpt-6.1-sol`（maxTokens 512）、`gemini-4-neon`（512）与 Neon SDK 默认上限三次都返回 `OK` / `stop`，无重试；Neon 默认 128000 请求被该次上游接受。这不证明所有模型或渠道可用；Claude 和其他模型本轮没有真实验证，三协议工具往返主要由本机真实 SDK fixtures 验收。手动入口 `tests/live-smoke.js` 不自动读取凭据，不纳入 `npm test`；要求 stdin JSON `{ "config": { ... }, "key": "..." }`。
 
