@@ -1,6 +1,6 @@
 {
   "name": "dsh-anyrouter-provider",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "AnyRouter 的 dsh 原生 Responses、Anthropic 与 Gemini provider，支持模型发现与多选、dsh 工具调用与推理强度选择。",
   "type": "module",
   "main": "./lib/index.js",
