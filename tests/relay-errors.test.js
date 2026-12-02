@@ -39,6 +39,19 @@ test('a model the project cannot reach is reclassified too', { skip: sdkSkip }, 
   await assert.rejects(collect(clarifyRelayErrors(inner())), (error) => error.code === 'PROVIDER');
 });
 
+test('a missing upstream channel stops as a provider failure', { skip: sdkSkip }, async () => {
+  async function* inner() {
+    const error = new Error('Upstream HTTP 500: {"error":{"message":"分组 aistudio 下模型 gemini-4-neon 的可用渠道不存在（retry）","code":"get_channel_failed"}}');
+    error.code = 'AUTH';
+    throw error;
+  }
+  await assert.rejects(collect(clarifyRelayErrors(inner())), (error) => {
+    assert.equal(error.code, 'PROVIDER');
+    assert.match(error.message, /可用渠道不存在/);
+    return true;
+  });
+});
+
 test('unrelated failures keep their own code and message', { skip: sdkSkip }, async () => {
   async function* inner() {
     const error = new Error('rate limited');
