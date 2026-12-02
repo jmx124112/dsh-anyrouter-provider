@@ -39,15 +39,16 @@ test('a model the project cannot reach is reclassified too', { skip: sdkSkip }, 
   await assert.rejects(collect(clarifyRelayErrors(inner())), (error) => error.code === 'PROVIDER');
 });
 
-test('a missing upstream channel stops as a provider failure', { skip: sdkSkip }, async () => {
+test('a missing upstream channel stays retryable', { skip: sdkSkip }, async () => {
   async function* inner() {
     const error = new Error('Upstream HTTP 500: {"error":{"message":"分组 aistudio 下模型 gemini-4-neon 的可用渠道不存在（retry）","code":"get_channel_failed"}}');
     error.code = 'AUTH';
     throw error;
   }
   await assert.rejects(collect(clarifyRelayErrors(inner())), (error) => {
-    assert.equal(error.code, 'PROVIDER');
-    assert.match(error.message, /可用渠道不存在/);
+    // SERVER is in retryableCodes, so flapping channels get another attempt.
+    assert.equal(error.code, 'SERVER');
+    assert.match(error.message, /no live channel/);
     return true;
   });
 });
