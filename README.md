@@ -1,8 +1,6 @@
 # dsh-anyrouter-provider
 
-AnyRouter 的 dsh provider，路由仍为 `anyrelay`。0.2.x 将三协议推理全部交给宿主的 `PiAiAdapter`：GPT → Responses，Claude → Anthropic，Gemini → Google。插件只保留设置、凭据解析、模型发现与多选、Codex 行为提示词和中转必需的 payload 补充；不修改第三方包，不自持 HTTP/SSE 解析器。0.2.1 起 Gemini 走非流式 `generateContent`：中转对该通道的 `streamGenerateContent` 长期不返回数据，而 `generateContent` 稳定应答，因此插件把完成的 JSON 重放为单帧 SSE，交回 SDK 原有解析路径。失败恢复：dsh 的重试复用同一冻结调用，路由坏掉时每次重试都打在同一处（新消息才会重开调用）。插件因此在适配层自带续跑——仅在尚未输出任何内容时，追加一条「继续」追问并重新解析配置重发，默认最多 2 次、间隔 2 秒；已产出内容后不再续跑，避免重复。
-
-中转在 Responses / Messages 流式回答发完终止帧后不关闭连接，客户端等 EOF 会一直挂到自己的超时；插件在传输层读到 `response.completed`/`response.failed`/`response.incomplete` 或 `message_stop` 即结束流，帧边界按 `\n\n` 切分，不解析内容。
+AnyRouter 的 dsh provider，路由仍为 `anyrelay`。0.2.x 将三协议推理全部交给宿主的 `PiAiAdapter`：GPT → Responses，Claude → Anthropic，Gemini → Google。插件只保留设置、凭据解析、模型发现与多选、Codex 行为提示词和中转必需的 payload 补充；不修改第三方包，不自持 HTTP/SSE 解析器。0.2.1 起 Gemini 走非流式 `generateContent`：中转对该通道的 `streamGenerateContent` 长期不返回数据，而 `generateContent` 稳定应答，因此插件把完成的 JSON 重放为单帧 SSE，交回 SDK 原有解析路径。中转在 Responses / Messages 流式回答发完终止帧后不关闭连接，客户端等 EOF 会一直挂到自己的超时；插件在传输层读到 `response.completed`/`response.failed`/`response.incomplete` 或 `message_stop` 即结束流，帧边界按 `\n\n` 切分，不解析内容。
 
 ## 0.2.0：迁移到内置适配器
 

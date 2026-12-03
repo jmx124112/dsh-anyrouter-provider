@@ -98,25 +98,3 @@ test('error responses are not rewritten', { skip: sdkSkip }, async () => {
 function terminalsOfAnthropic() {
   return ['"type":"message_stop"'];
 }
-
-test('a silent route times out as a resumable TIMEOUT', { skip: sdkSkip }, async () => {
-  // Headers never arrive: the guard must not wait on the transport's own multi-minute bound.
-  const silent = async (input, init) => new Promise((resolve, reject) => {
-    init.signal.addEventListener('abort', () => reject(init.signal.reason ?? new Error('aborted')), { once: true });
-  });
-  const fetched = terminalEventFetch(silent, responses);
-  await assert.rejects(
-    () => fetched('https://anyrouter.test/v1/responses', {}),
-    (error) => {
-      assert.equal(error.code, 'TIMEOUT');
-      assert.match(error.message, /no response headers/);
-      return true;
-    },
-  );
-});
-
-test('an answered stream is not affected by the headers guard', { skip: sdkSkip }, async () => {
-  const chunks = [frame('response.completed', { response: {} })];
-  const response = await terminalEventFetch(sseFetch(chunks), responses)('https://anyrouter.test/v1/responses');
-  assert.match(await drain(response.body), /response\.completed/);
-});
